@@ -2,6 +2,9 @@ from odoo import Command, fields, SUPERUSER_ID
 from odoo.exceptions import AccessError, ValidationError
 from odoo.tests.common import TransactionCase, tagged
 from odoo.tools import SQL
+import base64
+import csv
+import io
 
 
 @tagged('post_install', '-at_install')
@@ -287,3 +290,81 @@ class TestInternalCircuit(TransactionCase):
         internal_lines = self.env['account.move.line'].with_user(self.owner).search([
             ('ni_circuit_id', '=', circuit.id)])
         self.assertTrue(all(not line.analytic_distribution for line in internal_lines))
+
+    def test_management_reader_consolidated_and_no_mutation(self):
+        circuit = self.circuits[0]
+        company = circuit.company_id
+        reader = self.env['res.users'].with_context(no_reset_password=True).create({
+            'name': 'NI QA gerencia', 'login': 'ni_qa_reader', 'company_id': company.id,
+            'company_ids': [Command.set(company.ids)],
+            'group_ids': [Command.set([self.env.ref('base.group_user').id,
+                                      self.env.ref('nexar_it_circuito_interno.group_reader').id])]})
+        accounts = self.env['account.account'].with_user(SUPERUSER_ID).create([
+            {'name': 'NI QA habitual A', 'code': 'QAGER001', 'account_type': 'asset_current',
+             'company_ids': [Command.set(company.ids)]},
+            {'name': 'NI QA habitual B', 'code': 'QAGER002', 'account_type': 'asset_current',
+             'company_ids': [Command.set(company.ids)]}])
+        journal = self.env['account.journal'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA habitual', 'code': 'QAGER', 'type': 'general', 'company_id': company.id})
+        ordinary = self.env['account.move'].with_user(SUPERUSER_ID).with_company(company).create({
+            'journal_id': journal.id, 'date': '2026-11-01',
+            'line_ids': [Command.create({'name': 'QA A', 'account_id': accounts[0].id, 'debit': 10}),
+                         Command.create({'name': 'QA B', 'account_id': accounts[1].id, 'credit': 10})]})
+        ordinary.action_post()
+        internal = self.invoice(circuit)
+        internal.action_post()
+        model = self.env['nexar.internal.management.report'].with_user(reader).with_context(
+            allowed_company_ids=company.ids)
+        totals = {}
+        for scope in ('ordinary', 'internal', 'both'):
+            wizard = model.create({'company_ids': [Command.set(company.ids)], 'date_from': '2026-11-01',
+                                   'date_to': '2026-11-30', 'circuit_scope': scope})
+            wizard.action_generate()
+            rows = list(csv.reader(io.StringIO(base64.b64decode(wizard.export_file).decode('utf-8-sig')), delimiter=';'))
+            totals[scope] = [float(value.replace(',', '.')) for value in rows[-1][4:]]
+            with self.assertRaises(AccessError), self.cr.savepoint():
+                wizard.write({'result_html': 'resultado alterado'})
+        self.assertEqual(totals['both'], [a+b for a,b in zip(totals['ordinary'], totals['internal'])])
+        self.assertEqual(totals['ordinary'][1:3], [10, 10])
+        self.assertEqual(totals['internal'][1:3], [100, 100])
+        self.assertEqual(set((ordinary | internal).with_user(reader).search([
+            ('id', 'in', (ordinary | internal).ids)]).ids), set((ordinary | internal).ids))
+        for record in [ordinary, internal, internal.line_ids[:1], accounts[:1], journal]:
+            with self.assertRaises(AccessError), self.cr.savepoint():
+                record.with_user(reader).write({})
+            with self.assertRaises(AccessError), self.cr.savepoint():
+                record.with_user(reader).sudo().unlink()
+        with self.assertRaises(AccessError), self.cr.savepoint():
+            self.env['account.move'].with_user(reader).create({'journal_id': journal.id})
+        with self.assertRaises(AccessError), self.cr.savepoint():
+            model.create({'company_ids': [Command.set(self.companies[1].ids)],
+                          'date_from': '2026-11-01', 'date_to': '2026-11-30'}).action_generate()
+
+    def test_duplicate_reference_uses_accessible_candidates(self):
+        first = self.invoice(self.circuits[0], 'in_invoice')
+        second = self.invoice(self.circuits[0], 'in_invoice')
+        first.ref = second.ref = 'NI QA referencia repetida'
+        company = self.circuits[0].company_id
+        payable = self.env['account.account'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA proveedor habitual', 'code': 'QADUP001', 'account_type': 'liability_payable',
+            'reconcile': True, 'company_ids': [Command.set(company.ids)]})
+        expense = self.env['account.account'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA gasto habitual', 'code': 'QADUP002', 'account_type': 'expense',
+            'company_ids': [Command.set(company.ids)]})
+        self.partner.with_company(company).property_account_payable_id = payable
+        journal = self.env['account.journal'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA compras habituales', 'code': 'QADUP', 'type': 'purchase',
+            'company_id': company.id, 'default_account_id': expense.id, 'l10n_latam_use_documents': False})
+        hidden = self.env['account.move'].with_user(SUPERUSER_ID).with_company(company).create({
+            'move_type': 'in_invoice', 'journal_id': journal.id, 'partner_id': self.partner.id,
+            'invoice_date': first.invoice_date, 'currency_id': first.currency_id.id, 'ref': first.ref,
+            'invoice_line_ids': [Command.create({'name': 'QA duplicado habitual', 'price_unit': 100,
+                                               'quantity': 1, 'tax_ids': [Command.clear()]})]})
+        other = self.invoice(self.circuits[1], 'in_invoice')
+        other.ref = first.ref
+        duplicates = first._fetch_duplicate_reference()[first]
+        self.assertIn(second, duplicates)
+        self.assertNotIn(other, duplicates)
+        self.assertNotIn(hidden, duplicates)
+        rows = (first | second).read(['duplicated_ref_ids', 'is_exact_move_duplicate'])
+        self.assertEqual(len(rows), 2)

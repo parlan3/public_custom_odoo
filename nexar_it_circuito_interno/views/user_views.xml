@@ -8,6 +8,7 @@
             <xpath expr="//page[@name='access_rights']" position="inside">
                 <group string="Circuito interno" groups="base.group_system">
                     <field name="ni_menu_enabled"/>
+                    <field name="ni_reader_enabled"/>
                     <div class="text-muted">Activar expresamente para cada usuario autorizado. El titular opera su circuito y los administradores habilitados acceden a su configuración.</div>
                 </group>
             </xpath>

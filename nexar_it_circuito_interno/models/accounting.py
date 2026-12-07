@@ -26,18 +26,18 @@ class Account(models.Model):
         for vals in vals_list:
             protect_metadata(self.env, vals)
         if not self.env.su and self.env.user.has_group(GROUP):
-            raise AccessError(_('Las cuentas internas se configuran desde el asistente.'))
+            raise AccessError(_('El titular CDP no puede crear cuentas contables.'))
         return super().create(vals_list)
 
     def write(self, vals):
         protect_metadata(self.env, vals)
-        if not self.env.su and self.ni_circuit_id:
-            raise AccessError(_('La configuraci\u00f3n de cuentas internas requiere el administrador.'))
+        if not self.env.su and (self.ni_circuit_id or self.env.user.has_group(GROUP)):
+            raise AccessError(_('El titular CDP no puede modificar el plan de cuentas.'))
         return super().write(vals)
 
     def unlink(self):
-        if self.ni_circuit_id:
-            raise AccessError(_('Conserv\u00e1 las cuentas del circuito.'))
+        if self.ni_circuit_id or (not self.env.su and self.env.user.has_group(GROUP)):
+            raise AccessError(_('El titular CDP no puede eliminar cuentas contables.'))
         return super().unlink()
 
 
@@ -56,6 +56,8 @@ class Journal(models.Model):
 
     def write(self, vals):
         protect_metadata(self.env, vals)
+        if not self.env.su and self.env.user.has_group(GROUP):
+            raise AccessError(_('El titular CDP no puede modificar diarios.'))
         fixed = {'company_id', 'code', 'type', 'currency_id', 'default_account_id',
                  'suspense_account_id', 'profit_account_id', 'loss_account_id',
                  'l10n_latam_use_documents', 'l10n_ar_afip_pos_number', 'l10n_ar_afip_pos_system'}
@@ -73,8 +75,10 @@ class Journal(models.Model):
                 raise ValidationError(_('El diario interno debe usar su compa\u00f1\u00eda y carecer de punto de venta ARCA.'))
             accounts = (journal.default_account_id | journal.suspense_account_id
                         | journal.profit_account_id | journal.loss_account_id)
-            if any(a.ni_circuit_id != journal.ni_circuit_id for a in accounts):
-                raise ValidationError(_('Las cuentas del diario deben pertenecer a su circuito.'))
+            if any(a.ni_circuit_id and a.ni_circuit_id != journal.ni_circuit_id for a in accounts):
+                raise ValidationError(_('El diario no puede usar cuentas privadas de otro circuito.'))
+            if any(journal.company_id not in a.company_ids for a in accounts):
+                raise ValidationError(_('Las cuentas del diario deben pertenecer a su compañía.'))
 
 
 class Move(models.Model):
@@ -86,6 +90,10 @@ class Move(models.Model):
     def create(self, vals_list):
         for vals in vals_list:
             protect_metadata(self.env, vals)
+            if not self.env.su and self.env.user.has_group(GROUP):
+                journal = self.env['account.journal'].browse(vals.get('journal_id') or self.env.context.get('default_journal_id'))
+                if not journal.ni_circuit_id or journal.ni_user_id != self.env.user:
+                    raise AccessError(_('El titular CDP solo puede crear movimientos en sus diarios CDP.'))
         internal = self.env.user.has_group(GROUP)
         return super(Move, self.with_context(
             mail_create_nosubscribe=True, mail_auto_subscribe_no_notify=True,
@@ -93,12 +101,21 @@ class Move(models.Model):
 
     def write(self, vals):
         protect_metadata(self.env, vals)
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not m.ni_circuit_id or m.ni_user_id != self.env.user for m in self):
+            raise AccessError(_('El titular CDP solo puede modificar movimientos de su circuito.'))
         if 'journal_id' in vals:
             target = self.env['account.journal'].browse(vals['journal_id'])
             target.check_access('read')
             if any(m.ni_circuit_id != target.ni_circuit_id for m in self):
                 raise ValidationError(_('No se pueden trasladar movimientos entre circuitos.'))
         return super().write(vals)
+
+    def unlink(self):
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not move.ni_circuit_id or move.ni_user_id != self.env.user for move in self):
+            raise AccessError(_('El titular CDP solo puede eliminar borradores de su circuito.'))
+        return super().unlink()
 
     @api.depends('partner_id', 'partner_shipping_id', 'company_id', 'move_type', 'journal_id')
     def _compute_fiscal_position_id(self):
@@ -127,6 +144,9 @@ class Move(models.Model):
 
     def _post(self, soft=True):
         self.check_access('write')
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not move.ni_circuit_id or move.ni_user_id != self.env.user for move in self):
+            raise AccessError(_('El titular CDP solo puede confirmar movimientos de su circuito.'))
         self._check_internal_move()
         self.line_ids._check_internal_lines()
         return super()._post(soft=soft)
@@ -162,19 +182,13 @@ class Line(models.Model):
     @api.depends('product_id', 'partner_id', 'move_id.move_type', 'move_id.journal_id', 'display_type')
     def _compute_account_id(self):
         internal = self.filtered(lambda l: l.move_id.journal_id.ni_circuit_id)
-        # Do not compute native partner/product accounts first: they are inaccessible to the owner.
+        # Ordinary and internal lines both use the company's usual partner/product accounts.
         super(Line, self - internal)._compute_account_id()
-        for line in internal:
-            circuit = line.move_id.journal_id.ni_circuit_id
-            sale = line.move_id.is_sale_document(include_receipts=True)
-            if line.display_type in ('line_section', 'line_subsection', 'line_note'):
-                line.account_id = False
-            elif line.display_type == 'payment_term':
-                line.account_id = circuit._account('receivable' if sale else 'payable')
-            elif line.move_id.is_invoice(include_receipts=True):
-                line.account_id = circuit._account('income' if sale else 'expense')
-            elif not line.account_id:
-                line.account_id = line.move_id.journal_id.default_account_id
+        # Keep Odoo's company, partner, product, and category account defaults.
+        # The private scope is carried by the journal and move, not by the account.
+        super(Line, internal)._compute_account_id()
+        for line in internal.filtered(lambda l: not l.account_id and l.display_type not in ('line_section', 'line_subsection', 'line_note')):
+            line.account_id = line.move_id.journal_id.default_account_id
 
     @api.depends('product_id', 'product_uom_id', 'move_id.journal_id')
     def _compute_tax_ids(self):
@@ -193,8 +207,10 @@ class Line(models.Model):
     def _check_internal_lines(self):
         for line in self:
             circuit = line.move_id.journal_id.ni_circuit_id
-            if line.account_id and line.account_id.ni_circuit_id != circuit:
-                raise ValidationError(_('La cuenta y el diario deben pertenecer al mismo circuito.'))
+            if line.account_id and line.account_id.ni_circuit_id and line.account_id.ni_circuit_id != circuit:
+                raise ValidationError(_('No se pueden usar cuentas privadas de otro circuito.'))
+            if circuit and line.account_id and line.company_id not in line.account_id.company_ids:
+                raise ValidationError(_('La cuenta debe pertenecer a la compañía del circuito.'))
             if circuit and (line.tax_ids or line.tax_line_id or line.tax_tag_ids or line.analytic_distribution):
                 raise ValidationError(_('El circuito utiliza l\u00edneas sin impuestos, etiquetas fiscales ni anal\u00edtica.'))
 
@@ -202,16 +218,29 @@ class Line(models.Model):
     def create(self, vals_list):
         for vals in vals_list:
             protect_metadata(self.env, vals)
+            if not self.env.su and self.env.user.has_group(GROUP):
+                move = self.env['account.move'].browse(vals.get('move_id') or self.env.context.get('default_move_id'))
+                if not move.ni_circuit_id or move.ni_user_id != self.env.user:
+                    raise AccessError(_('El titular CDP solo puede crear apuntes de su circuito.'))
         return super().create(vals_list)
 
     def write(self, vals):
         protect_metadata(self.env, vals)
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not line.ni_circuit_id or line.ni_user_id != self.env.user for line in self):
+            raise AccessError(_('El titular CDP solo puede modificar apuntes de su circuito.'))
         if 'move_id' in vals:
             target = self.env['account.move'].browse(vals['move_id'])
             target.check_access('read')
             if any(line.ni_circuit_id != target.ni_circuit_id for line in self):
                 raise ValidationError(_('No se pueden trasladar apuntes entre circuitos.'))
         return super().write(vals)
+
+    def unlink(self):
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not line.ni_circuit_id or line.ni_user_id != self.env.user for line in self):
+            raise AccessError(_('El titular CDP solo puede eliminar apuntes de su circuito.'))
+        return super().unlink()
 
     def _validate_analytic_distribution(self):
         ordinary = self.filtered(lambda line: not line.move_id.journal_id.ni_circuit_id)
@@ -226,7 +255,7 @@ class Line(models.Model):
     def _get_exchange_account(self, company, amount):
         circuit = check_same_circuit(self)
         if circuit:
-            return circuit._account('fx_loss' if amount > 0 else 'fx_gain')
+            return (circuit.fx_loss_account_id if amount > 0 else circuit.fx_gain_account_id)
         return super()._get_exchange_account(company, amount)
 
     @api.model
@@ -252,6 +281,9 @@ class Line(models.Model):
 
     def reconcile(self):
         self.check_access('write')
+        if not self.env.su and self.env.user.has_group(GROUP) and any(
+                not line.ni_circuit_id or line.ni_user_id != self.env.user for line in self):
+            raise AccessError(_('El titular CDP solo puede conciliar apuntes de su circuito.'))
         check_same_circuit(self)
         return super().reconcile()
 

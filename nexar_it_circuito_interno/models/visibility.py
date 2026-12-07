@@ -4,13 +4,17 @@ from odoo.fields import Domain
 from odoo.tools import SQL
 from .circuit import GROUP
 
+READER_GROUP = 'nexar_it_circuito_interno.group_reader'
 
-def scope(env, path):
+
+def scope(env, path, company_field='company_id'):
     # sudo() keeps uid. Preserve visibility in elevated ORM computations.
     if env.uid == SUPERUSER_ID:
         return Domain.TRUE
+    if env.user.has_group(READER_GROUP):
+        return Domain(company_field, 'in', env.companies.ids)
     if env.user.has_group(GROUP):
-        return Domain(path + '.user_id', '=', env.uid)
+        return Domain(path + '.user_id', '=', env.uid) | Domain(path, '=', False)
     return Domain(path, '=', False)
 
 
@@ -39,7 +43,10 @@ class AccountVisibility(models.Model):
     _inherit = 'account.account'
 
     def _search(self, domain, *args, **kwargs):
-        return super()._search(Domain(domain) & scope(self.env, 'ni_circuit_id'), *args, **kwargs)
+        if self.env.uid != SUPERUSER_ID and self.env.user.has_group(GROUP):
+            return super()._search(Domain(domain) & Domain('company_ids', 'in', self.env.companies.ids)
+                                   & Domain('ni_circuit_id', '=', False), *args, **kwargs)
+        return super()._search(Domain(domain) & scope(self.env, 'ni_circuit_id', 'company_ids'), *args, **kwargs)
 
 
 class JournalVisibility(models.Model):
@@ -56,7 +63,9 @@ class InvoiceAnalysis(models.Model):
         result = super()._where()
         if self.env.uid == SUPERUSER_ID:
             return result
-        clause = (SQL('ci.user_id = %s', self.env.uid) if self.env.user.has_group(GROUP)
+        if self.env.user.has_group(READER_GROUP):
+            return SQL('%s AND move.company_id IN %s', result, tuple(self.env.companies.ids))
+        clause = (SQL('(ci.user_id = %s OR j.ni_circuit_id IS NULL)', self.env.uid) if self.env.user.has_group(GROUP)
                   else SQL('j.ni_circuit_id IS NULL'))
         return SQL(
             '%s AND EXISTS (SELECT 1 FROM account_journal j '

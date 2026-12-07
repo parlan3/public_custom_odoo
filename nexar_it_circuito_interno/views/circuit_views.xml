@@ -3,8 +3,45 @@
   <record id="menu_setup_root" model="ir.ui.menu">
     <field name="name">Circuito interno</field>
     <field name="sequence">95</field>
-    <field name="group_ids" eval="[(6, 0, [ref('group_menu')])]" />
+    <field name="group_ids" eval="[(6, 0, [ref('group_menu'), ref('base.group_system')])]" />
   </record>
+  <record id="circuit_mapping_form" model="ir.ui.view">
+    <field name="name">nexar.internal.circuit.mapping.form</field>
+    <field name="model">nexar.internal.circuit</field>
+    <field name="arch" type="xml">
+      <form string="Cuentas compartidas CDP">
+        <sheet>
+          <group>
+            <field name="name" readonly="1" />
+            <field name="company_id" readonly="1" />
+            <field name="cash_ars_account_id" options="{'no_create': True}" />
+            <field name="cash_usd_account_id" options="{'no_create': True}" />
+            <field name="receivable_account_id" options="{'no_create': True}" />
+            <field name="payable_account_id" options="{'no_create': True}" />
+            <field name="income_account_id" options="{'no_create': True}" />
+            <field name="expense_account_id" options="{'no_create': True}" />
+            <field name="transfer_account_id" options="{'no_create': True}" />
+            <field name="surplus_account_id" options="{'no_create': True}" />
+            <field name="shortage_account_id" options="{'no_create': True}" />
+            <field name="fx_gain_account_id" options="{'no_create': True}" />
+            <field name="fx_loss_account_id" options="{'no_create': True}" />
+          </group>
+          <div class="alert alert-warning" role="alert">Seleccioná las cuentas fiscales correspondientes por función. La acción reclasifica en forma irreversible los apuntes de esta empresa; usar únicamente en staging y después de una copia de seguridad.</div>
+          <field name="confirm_reclassify_existing" />
+          <footer>
+            <button name="action_apply_shared_cash_accounts" type="object" string="Aplicar y reclasificar CDP" class="btn-primary" invisible="not confirm_reclassify_existing" />
+            <button string="Cerrar" special="cancel" />
+          </footer>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_circuit_mapping" model="ir.actions.act_window">
+    <field name="name">Cuentas compartidas CDP</field>
+    <field name="res_model">nexar.internal.circuit</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_circuit_mapping" name="Cuentas compartidas CDP" parent="menu_setup_root" action="action_circuit_mapping" groups="base.group_system" sequence="5" />
   <record id="setup_view" model="ir.ui.view">
     <field name="name">nexar.internal.setup.form</field>
     <field name="model">nexar.internal.setup</field>

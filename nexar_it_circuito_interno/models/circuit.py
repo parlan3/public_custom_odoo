@@ -35,6 +35,20 @@ class Circuit(models.Model):
     user_id = fields.Many2one('res.users', string='Usuario titular', required=True, ondelete='restrict')
     account_ids = fields.One2many('account.account', 'ni_circuit_id', string='Cuentas internas', readonly=True)
     journal_ids = fields.One2many('account.journal', 'ni_circuit_id', string='Diarios internos', readonly=True)
+    cash_ars_account_id = fields.Many2one('account.account', string='Caja ARS compartida',
+        domain="[('company_ids', 'in', [company_id]), ('account_type', '=', 'asset_cash'), ('ni_circuit_id', '=', False)]")
+    cash_usd_account_id = fields.Many2one('account.account', string='Caja USD compartida',
+        domain="[('company_ids', 'in', [company_id]), ('account_type', '=', 'asset_cash'), ('ni_circuit_id', '=', False)]")
+    receivable_account_id = fields.Many2one('account.account', string='Clientes compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    payable_account_id = fields.Many2one('account.account', string='Proveedores compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    income_account_id = fields.Many2one('account.account', string='Ingresos compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    expense_account_id = fields.Many2one('account.account', string='Gastos compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    transfer_account_id = fields.Many2one('account.account', string='Transferencias compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    surplus_account_id = fields.Many2one('account.account', string='Sobrantes compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    shortage_account_id = fields.Many2one('account.account', string='Faltantes compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    fx_gain_account_id = fields.Many2one('account.account', string='Ganancia de cambio compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    fx_loss_account_id = fields.Many2one('account.account', string='Pérdida de cambio compartida', domain="[('company_ids', 'in', [company_id]), ('ni_circuit_id', '=', False)]")
+    confirm_reclassify_existing = fields.Boolean(string='Confirmo reclasificar movimientos CDP existentes en esta base de pruebas')
     _company_unique = models.Constraint('UNIQUE(company_id)', 'La compa\u00f1\u00eda ya tiene un circuito.')
 
     def write(self, vals):
@@ -59,6 +73,82 @@ class Circuit(models.Model):
         return self.env['account.journal'].search([
             ('ni_circuit_id', '=', self.id), ('code', '=', code),
         ], limit=1)
+
+    def action_apply_shared_cash_accounts(self):
+        self.ensure_one()
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Se requieren permisos de Ajustes.'))
+        self = self.sudo()
+        company = self.company_id
+        role_fields = {
+            'cash_ars': self.cash_ars_account_id, 'cash_usd': self.cash_usd_account_id,
+            'receivable': self.receivable_account_id, 'payable': self.payable_account_id,
+            'income': self.income_account_id, 'expense': self.expense_account_id,
+            'transfer': self.transfer_account_id, 'surplus': self.surplus_account_id,
+            'shortage': self.shortage_account_id, 'fx_gain': self.fx_gain_account_id,
+            'fx_loss': self.fx_loss_account_id,
+        }
+        old_accounts = {role: self._account(role) for role in role_fields}
+        for role, target in role_fields.items():
+            if (not target or company not in target.company_ids or target.ni_circuit_id
+                    or not target.active or target.account_type != old_accounts[role].account_type):
+                raise ValidationError(_('Elegí para cada función una cuenta activa de la misma compañía y del mismo tipo contable.'))
+            if ('restricted_accounting' in target._fields and target.restricted_accounting):
+                raise ValidationError(_('Las cuentas compartidas deben conservar el acceso fiscal habitual.'))
+            if role == 'cash_usd' and target.currency_id.name != 'USD':
+                raise ValidationError(_('La cuenta compartida de caja USD debe tener moneda USD.'))
+            if role == 'cash_ars' and target.currency_id and target.currency_id.name != 'ARS':
+                raise ValidationError(_('La cuenta compartida de caja ARS debe tener moneda ARS.'))
+        if not self.confirm_reclassify_existing:
+            raise ValidationError(_('Confirmá expresamente la reclasificación de los movimientos CDP existentes.'))
+
+        # Preflight first: no existing line is touched unless every role is mapped.
+        private_ids = self.account_ids.ids
+        lines_model = self.env['account.move.line'].sudo()
+        lines = lines_model.search([('account_id', 'in', private_ids)])
+        foreign_lines = lines_model.search_count([
+            ('account_id', 'in', private_ids), ('move_id.journal_id.ni_circuit_id', '!=', self.id),
+        ])
+        if foreign_lines:
+            raise ValidationError(_('Hay apuntes ajenos al circuito en cuentas privadas CDP; la migración se canceló.'))
+        changes = [(old_accounts[role].id, target.id) for role, target in role_fields.items()
+                   if old_accounts[role].id != target.id]
+        for old_id, new_id in changes:
+            self.env.cr.execute('UPDATE account_move_line SET account_id = %s WHERE account_id = %s',
+                                [new_id, old_id])
+        if lines:
+            lines.invalidate_recordset(['account_id'])
+            lines.mapped('move_id').invalidate_recordset(['line_ids'])
+
+        journal_accounts = {
+            'INTV': self.income_account_id, 'INTC': self.expense_account_id,
+            'INARS': self.cash_ars_account_id, 'INUSD': self.cash_usd_account_id,
+        }
+        for code, account in journal_accounts.items():
+            journal = self._journal(code)
+            if not journal:
+                raise ValidationError(_('No existe el diario CDP %s.', code))
+            values = {'default_account_id': account.id}
+            if code in ('INARS', 'INUSD'):
+                values.update(suspense_account_id=self.transfer_account_id.id,
+                              profit_account_id=self.surplus_account_id.id,
+                              loss_account_id=self.shortage_account_id.id)
+            journal.sudo().write(values)
+            if 'restricted_accounting' in journal._fields:
+                journal.sudo().write({'restricted_accounting': True})
+            if code in ('INARS', 'INUSD'):
+                (journal.inbound_payment_method_line_ids | journal.outbound_payment_method_line_ids).sudo().write(
+                    {'payment_account_id': account.id})
+        if self.journal_ids and 'restricted_accounting' in self.journal_ids._fields:
+            self.journal_ids.sudo().write({'restricted_accounting': True})
+        vis_operator = self.env.ref(
+            'nexar_it_visibilidad_contable.group_operator', raise_if_not_found=False)
+        if vis_operator and vis_operator not in self.user_id.group_ids:
+            self.user_id.sudo().write({'group_ids': [Command.link(vis_operator.id)]})
+        return {'type': 'ir.actions.client', 'tag': 'display_notification', 'params': {
+            'title': 'Cuentas compartidas', 'message': 'Se actualizaron las cuentas CDP y los movimientos existentes de esta empresa.',
+            'type': 'success', 'sticky': True,
+        }}
 
     def _initialize(self):
         # Only invoked by the administrator wizard. No public sudo configuration method.
@@ -89,7 +179,7 @@ class Circuit(models.Model):
                           ni_circuit_id=self.id, ni_role=role,
                           currency_id=currency_map.get(currency, False), reconcile=reconcile)
             if account:
-                if (account.company_ids != company or account.name != name
+                if (account.company_ids != company or (account.ni_circuit_id != self and account.name != name)
                         or account.account_type != kind or not account.active
                         or (account.ni_circuit_id and account.ni_circuit_id != self)
                         or ('cdp_circuit_id' in account._fields and account.cdp_circuit_id)):
@@ -110,6 +200,8 @@ class Circuit(models.Model):
             values = dict(name=name, code=code, type=kind, company_id=company.id,
                           ni_circuit_id=self.id, l10n_latam_use_documents=False,
                           l10n_ar_afip_pos_number=0, currency_id=currency_map.get(currency, False))
+            if 'restricted_accounting' in journals._fields:
+                values['restricted_accounting'] = True
             if role:
                 values['default_account_id'] = self._account(role).id
             if kind == 'cash':
@@ -155,7 +247,8 @@ class Setup(models.TransientModel):
             raise AccessError(_('Seleccion\u00e1 compa\u00f1\u00edas permitidas para tu usuario.'))
         owner = self.user_id
         if (not owner.active or owner.share or owner == self.env.user or owner.id == SUPERUSER_ID
-                or owner.has_group('base.group_system')):
+                or owner.has_group('base.group_system')
+                or owner.has_group('nexar_it_circuito_interno.group_reader')):
             raise ValidationError(_('Us\u00e1 un usuario interno dedicado, sin administraci\u00f3n.'))
         cdp_group = self.env.ref('nexar_it_contabilidad_pruebas.group_operator', raise_if_not_found=False)
         if cdp_group and owner.has_group('nexar_it_contabilidad_pruebas.group_operator'):
@@ -188,6 +281,10 @@ class Setup(models.TransientModel):
             self.env.ref('base.group_user').id, self.env.ref('base.group_multi_company').id,
             self.env.ref(GROUP).id,
         ]
+        restricted_operator = self.env.ref(
+            'nexar_it_visibilidad_contable.group_operator', raise_if_not_found=False)
+        if restricted_operator:
+            owner_groups.append(restricted_operator.id)
         if owner.has_group('nexar_it_circuito_interno.group_menu'):
             owner_groups.append(self.env.ref('nexar_it_circuito_interno.group_menu').id)
         owner.sudo().write({

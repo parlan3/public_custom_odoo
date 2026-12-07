@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="view_management_report" model="ir.ui.view">
+        <field name="name">nexar.internal.management.report.form</field>
+        <field name="model">nexar.internal.management.report</field>
+        <field name="arch" type="xml">
+            <form string="Informe gerencial">
+                <header>
+                    <button name="action_generate" type="object" string="Generar informe" class="btn-primary"/>
+                    <button name="action_open_entries" type="object" string="Consultar apuntes"/>
+                </header>
+                <sheet>
+                    <h1>Informe gerencial</h1>
+                    <p>Consulta de solo lectura. Seleccioná ambos circuitos para consolidar sus saldos, o uno de ellos para consultarlo por separado.</p>
+                    <group>
+                        <group>
+                            <field name="company_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                            <field name="circuit_scope"/>
+                        </group>
+                        <group>
+                            <field name="date_from"/>
+                            <field name="date_to"/>
+                        </group>
+                    </group>
+                    <group string="Filtros opcionales">
+                        <field name="journal_ids" widget="many2many_tags" domain="[('company_id', 'in', company_ids)]" options="{'no_create': True}"/>
+                        <field name="account_ids" widget="many2many_tags" domain="[('company_ids', 'in', company_ids)]" options="{'no_create': True}"/>
+                    </group>
+                    <p>Incluye asientos registrados. Los importes están expresados en la moneda principal de las empresas seleccionadas. La suma entre empresas no realiza eliminaciones de operaciones recíprocas.</p>
+                    <field name="result_html" nolabel="1" readonly="1"/>
+                    <group invisible="not export_file">
+                        <field name="export_filename" invisible="1"/>
+                        <field name="export_file" filename="export_filename" readonly="1"/>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_management_report" model="ir.actions.act_window">
+        <field name="name">Informe gerencial</field>
+        <field name="res_model">nexar.internal.management.report</field>
+        <field name="view_mode">form</field>
+        <field name="target">current</field>
+    </record>
+    <menuitem id="menu_management_report" name="Informe gerencial" parent="menu_setup_root"
+              action="action_management_report" groups="group_reader" sequence="1"/>
+</odoo>

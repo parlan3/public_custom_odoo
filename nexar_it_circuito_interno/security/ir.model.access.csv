@@ -1,4 +1,21 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
-access_circuit_admin,Circuito administrador,model_nexar_internal_circuit,base.group_system,1,0,0,0
+access_circuit_admin,Circuito administrador,model_nexar_internal_circuit,base.group_system,1,1,0,0
 access_circuit_operator,Circuito titular,model_nexar_internal_circuit,group_operator,1,0,0,0
 access_setup,Configuración,model_nexar_internal_setup,group_menu,1,1,1,1
+access_management_report,Informe gerencial,model_nexar_internal_management_report,group_reader,1,1,1,1
+access_circuit_reader,Circuitos consulta gerencial,model_nexar_internal_circuit,group_reader,1,0,0,0
+access_reader_account_move,Consulta account.move,account.model_account_move,group_reader,1,0,0,0
+access_reader_account_move_line,Consulta account.move.line,account.model_account_move_line,group_reader,1,0,0,0
+access_reader_account_payment,Consulta account.payment,account.model_account_payment,group_reader,1,0,0,0
+access_reader_account_account,Consulta account.account,account.model_account_account,group_reader,1,0,0,0
+access_reader_account_journal,Consulta account.journal,account.model_account_journal,group_reader,1,0,0,0
+access_reader_account_bank_statement,Consulta account.bank.statement,account.model_account_bank_statement,group_reader,1,0,0,0
+access_reader_account_bank_statement_line,Consulta account.bank.statement.line,account.model_account_bank_statement_line,group_reader,1,0,0,0
+access_reader_account_payment_method_line,Consulta account.payment.method.line,account.model_account_payment_method_line,group_reader,1,0,0,0
+access_reader_account_partial_reconcile,Consulta account.partial.reconcile,account.model_account_partial_reconcile,group_reader,1,0,0,0
+access_reader_account_full_reconcile,Consulta account.full.reconcile,account.model_account_full_reconcile,group_reader,1,0,0,0
+access_reader_account_tax,Consulta account.tax,account.model_account_tax,group_reader,1,0,0,0
+access_reader_account_tax_group,Consulta account.tax.group,account.model_account_tax_group,group_reader,1,0,0,0
+access_reader_account_fiscal_position,Consulta account.fiscal.position,account.model_account_fiscal_position,group_reader,1,0,0,0
+access_reader_account_payment_term,Consulta account.payment.term,account.model_account_payment_term,group_reader,1,0,0,0
+access_reader_account_report,Consulta account.report,account.model_account_report,group_reader,1,0,0,0

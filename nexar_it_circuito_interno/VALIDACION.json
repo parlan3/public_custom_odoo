@@ -1,15 +1,12 @@
 {
-  "version": "19.0.1.0.4",
-  "sintaxis_python_xml": "correcta",
-  "textos": "UTF-8, sin patrones de corrupción",
-  "version_instalada_comprobada": "19.0.1.0.3",
-  "operaciones_completas_en_servidor": 12,
-  "empresas_operativas_probadas": [
-    1,
-    2,
-    3
+  "version": "19.0.2.0.0",
+  "estado": "pendiente de despliegue y pruebas en Odoo",
+  "cambios": [
+    "consulta gerencial de solo lectura de ambos circuitos",
+    "balance de comprobación con CSV",
+    "búsqueda de duplicados respetando permisos",
+    "actualización de nombres propios al reconfigurar cuentas ya vinculadas"
   ],
-  "bloqueo_detectado": "Elysium: distribución analítica automática general",
-  "correccion_19_0_1_0_4": "preparada; pendiente despliegue y prueba en Odoo",
-  "pruebas_servidor": "menú, activación por administrador, textos del asistente, privacidad lectura/exportación, informes, 12 ventas/compras con pago"
+  "base_comprobada": "19.0.1.0.4: dos rondas de 16 operaciones, controles de privacidad y venta con cobro desde la interfaz; listado de compras con bloqueo detectado",
+  "pruebas_incluidas": "consolidación y separación, prohibición de cambios, empresas autorizadas, duplicados fuera de alcance; pendientes de ejecución en servidor"
 }

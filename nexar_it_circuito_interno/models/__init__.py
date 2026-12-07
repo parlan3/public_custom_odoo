@@ -4,3 +4,6 @@ from . import payments
 from . import visibility
 from . import private_links
 from . import users
+from . import duplicate_reference
+from . import management
+from . import management_readonly

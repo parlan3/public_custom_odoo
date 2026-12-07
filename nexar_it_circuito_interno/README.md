@@ -1,14 +1,14 @@
 # Nexar Circuito Interno para Odoo 19
 
-Versión 19.0.1.0.4 · Nexar IT · LGPL-3
+Versión 19.0.2.0.0 · Nexar IT · LGPL-3
 
 ## Estado de entrega
 
-Paquete preparado para instalar y validar en staging. Se verificaron sintaxis Python, XML, archivos declarados y referencias XML externas existentes en la base del cliente. Se revisaron los métodos de cuentas, pagos y diferencias de cambio contra el código oficial de Odoo 19.
+La versión 19.0.2.0.0 incorpora consulta gerencial de ambos circuitos con protección de solo lectura, informe de saldos y exportación CSV. Esta ampliación está preparada para desplegarse; sus pruebas de integración todavía deben ejecutarse en Odoo 19 Enterprise.
 
-La versión 19.0.1.0.3 se actualizó en el entorno de pruebas el 17/11/2026. Pasaron 12 operaciones: ventas y compras en ARS y USD, confirmadas y pagadas, en U J S.A., Universo Producciones S.A. y Entre Actos Gourmet S.A. En Elysium Arena S.A. se detectó un bloqueo por un modelo de distribución analítica aplicable a toda la compañía. Esta revisión 19.0.1.0.4 corrige la asignación automática exclusivamente para apuntes internos. Requiere despliegue y pruebas en Odoo antes de entregar el circuito al cliente.
+La versión 19.0.1.0.4 se comprobó en el entorno de pruebas con 16 ventas y compras en ARS y USD confirmadas y pagadas en las cuatro empresas. Se repitieron las 16 operaciones y los controles de privacidad el 17/11/2026. En la revisión visual se creó y cobró una venta por ARS 100. También se detectó que el listado de compras fallaba al calcular referencias duplicadas: la consulta nativa encontraba registros fuera del alcance del titular. Esta ampliación reemplaza esa búsqueda por una búsqueda ORM respetando el acceso antes de leer candidatos. Es necesario comprobar nuevamente el listado tras el despliegue.
 
-En 19.0.1.0.3 también se comprobaron: textos del asistente sin corrupción, menú oculto para administrador, activación y desactivación explícita, acceso del titular y rechazo de lectura y exportación al administrador. El mayor filtrado a los comprobantes internos devolvió importes para el titular y cero para el administrador. El usuario titular quedó en español de Argentina, con el menú habilitado; el administrador quedó con el menú deshabilitado. Los documentos funcionales de prueba permanecen identificados con la referencia QA 19.0.1.0.3 - PRUEBA INTERNA.
+La validación local comprueba Python, XML, archivos declarados, referencias externas y codificación. No equivale a certificar el nuevo perfil en el servidor. No pasar a producción antes de probar los permisos de Gerencia y el listado de compras.
 
 ## Alcance
 
@@ -166,3 +166,28 @@ Actualizar a esta revisión y habilitar expresamente el menú en los usuarios ne
 Evita que los modelos de distribución analítica de la compañía asignen analítica automáticamente a los apuntes del circuito interno. Mantiene el cálculo nativo en los apuntes ordinarios y conserva la validación que rechaza distribuciones introducidas explícitamente en el circuito interno. No modifica la regla analítica compartida de Elysium.
 
 Se añadió una prueba de regresión de ventas, compras y pagos en ARS y USD con una regla analítica general. La prueba requiere ejecutarse en Odoo; la validación local comprueba sintaxis y codificación, no sustituye la ejecución en el servidor.
+
+
+## Consulta gerencial desde 19.0.2.0.0
+
+Crear un usuario interno dedicado y asignarle las compañías autorizadas. En Ajustes > Usuarios y compañías > Usuarios > Derechos de acceso marcar Consulta gerencial de ambos circuitos y Mostrar Circuito interno. No utilizar al titular del circuito ni un administrador para este perfil. El perfil tiene lectura contable; las reglas globales y las protecciones de create, write y unlink rechazan cambios incluso si se agregan accidentalmente permisos contables de escritura. Un superusuario técnico sigue fuera de esa restricción.
+
+Abrir Circuito interno > Informe gerencial. Seleccionar empresas, fechas y circuitos: Ambos circuitos consolidados, Solo circuito habitual o Solo circuito interno. Los filtros de diarios y cuentas son opcionales. Generar informe muestra por empresa y cuenta saldo inicial, debe, haber y saldo final. Consultar apuntes abre el detalle del período con acceso de lectura. Archivo CSV descarga el resultado. Al cambiar filtros, los resultados anteriores se borran y debe generarse de nuevo.
+
+Solo se incluyen asientos registrados. El saldo inicial corresponde a movimientos anteriores a Desde y el saldo final suma el saldo inicial y el neto del período. Los importes están en moneda principal; todas las compañías seleccionadas deben compartir moneda. Los USD se reflejan en la moneda principal según los importes contables registrados, no sumando ARS y USD nominales. Las filas conservan empresa y cuenta y el total suma la selección. No se realizan eliminaciones entre compañías, ajustes de consolidación societaria ni deduplicación de operaciones registradas en ambos circuitos.
+
+El acceso del perfil también habilita ambos circuitos en las consultas contables nativas permitidas por su grupo de lectura, con las compañías autorizadas. La configuración del informe gerencial no modifica filtros de otras ventanas nativas. Los usuarios sin este permiso conservan la separación anterior. Los mensajes y adjuntos privados no se abren automáticamente a Gerencia: este perfil se destina a datos e informes contables.
+
+Para actualizar una base existente, desplegar esta carpeta y actualizar el módulo. No volver a ejecutar el asistente de creación del circuito solo para habilitar Gerencia. La consulta gerencial se activa de forma expresa en el usuario. Instalar el código no asigna el permiso a nadie automáticamente.
+
+Pruebas requeridas: listado de compras sin error; ambos = habitual + interno con los mismos filtros; acceso limitado a empresas autorizadas; lectura y descarga correctas; rechazo de altas, cambios, bajas, confirmaciones y conciliaciones del lector; operador exclusivo sin acceso al circuito habitual; administrador habitual sin acceso interno. Revisar también balances nativos y las extensiones instaladas en la base destino.
+
+## Cuentas compartidas CDP desde 19.0.2.0.1
+
+Los diarios CDP conservan su identidad y privacidad, pero sus apuntes pasan a usar cuentas del plan contable existente. El usuario operador puede consultar los diarios fiscales de sus compañías en modo lectura y operar solamente los diarios CDP que tenga asignados. Las cuentas privadas antiguas dejan de aparecerle.
+
+Después de actualizar el módulo en staging, abrir Circuito interno > Cuentas compartidas CDP y configurar cada compañía. Elegir una cuenta fiscal por cada función y confirmar la reclasificación antes de aplicar. La acción activa la restricción de los diarios existentes, habilita al titular para operar el circuito restringido y actualiza los apuntes CDP existentes de esa compañía en una transacción SQL, sin cambiar fecha, importe, diario, estado ni vínculos de conciliación; cualquier error revierte la transacción. Hacer respaldo antes de ejecutarla y no correrla en producción sin un plan de cambio aprobado.
+
+Para los movimientos nuevos, los apuntes de facturas conservan las cuentas fiscales por defecto del contacto/producto y el diario determina el circuito. Las cuentas seleccionadas como ingresos y gastos sirven como respaldo y para reclasificar los movimientos existentes. Los cobros, pagos y diferencias de cambio usan las cuentas compartidas elegidas. Los reportes gerenciales separan las filas por diario para que una cuenta compartida no fusione visualmente CDP y fiscal.
+
+Esta revisión está preparada para la actualización; no se ejecutó aún contra la base staging. Verificar allí las cuentas de las tres empresas, los reportes combinados, la visibilidad como usuario convencional y la imposibilidad de modificar movimientos fiscales como titular CDP antes de considerar concluido el cambio.
