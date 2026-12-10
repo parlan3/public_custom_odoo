@@ -191,3 +191,11 @@ Después de actualizar el módulo en staging, abrir Circuito interno > Cuentas c
 Para los movimientos nuevos, los apuntes de facturas conservan las cuentas fiscales por defecto del contacto/producto y el diario determina el circuito. Las cuentas seleccionadas como ingresos y gastos sirven como respaldo y para reclasificar los movimientos existentes. Los cobros, pagos y diferencias de cambio usan las cuentas compartidas elegidas. Los reportes gerenciales separan las filas por diario para que una cuenta compartida no fusione visualmente CDP y fiscal.
 
 Esta revisión está preparada para la actualización; no se ejecutó aún contra la base staging. Verificar allí las cuentas de las tres empresas, los reportes combinados, la visibilidad como usuario convencional y la imposibilidad de modificar movimientos fiscales como titular CDP antes de considerar concluido el cambio.
+
+## Revisión 19.0.2.0.2
+
+La inicialización ya no adopta una cuenta preexistente del plan contable como cuenta privada del circuito, aunque todavía no tenga apuntes. Si el código previsto ya existe, crea una cuenta privada con un sufijo `.NI<n>` y deja intacta la cuenta original. Solo reutiliza cuentas privadas que ya estén vinculadas al mismo circuito y función. Esto evita bloquear la puesta en marcha por una cuenta compartida con actividad y evita restringir una cuenta fiscal existente.
+
+Luego de crear el circuito, configurar **Cuentas compartidas CDP** para asignar las cuentas fiscales reales. La migración de apuntes CDP preexistentes debe pasar el control de que todos los apuntes fuente pertenezcan al circuito; no se deben migrar apuntes fiscales. Esta revisión agrega una prueba de regresión para una cuenta con un asiento publicado.
+
+Actualizar el módulo en staging y ejecutar el asistente desde cero. La instalación, la configuración en tres compañías y las pruebas funcionales/privacidad en staging siguen pendientes hasta completar ese despliegue.

@@ -139,6 +139,46 @@ class TestInternalCircuit(TransactionCase):
         self.assertEqual(circuit.account_ids.ids, accounts)
         self.assertEqual(circuit.journal_ids.ids, journals)
 
+    def test_initialize_preserves_existing_posted_chart_account(self):
+        company = self.env['res.company'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA cuenta fiscal existente',
+            'currency_id': self.ars.id,
+            'country_id': self.env.ref('base.ar').id,
+        })
+        account_model = self.env['account.account'].with_user(SUPERUSER_ID).with_company(company)
+        fiscal_cash = account_model.create({
+            'name': 'Caja interna ARS', 'code': '1.1.1.01.901',
+            'account_type': 'asset_cash', 'company_ids': [Command.set(company.ids)],
+        })
+        offset = account_model.create({
+            'name': 'NI QA contrapartida', 'code': 'NIQAOFFSET',
+            'account_type': 'income', 'company_ids': [Command.set(company.ids)],
+        })
+        journal = self.env['account.journal'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA asiento fiscal', 'code': 'NIQA', 'type': 'general',
+            'company_id': company.id,
+        })
+        move = self.env['account.move'].with_user(SUPERUSER_ID).create({
+            'move_type': 'entry', 'journal_id': journal.id, 'date': '2026-11-01',
+            'line_ids': [
+                Command.create({'name': 'Apunte previo', 'account_id': fiscal_cash.id, 'debit': 100}),
+                Command.create({'name': 'Contrapartida', 'account_id': offset.id, 'credit': 100}),
+            ],
+        })
+        move.action_post()
+        circuit = self.circuits.create({
+            'name': company.name, 'company_id': company.id, 'user_id': self.owner.id,
+        })
+
+        circuit._initialize()
+
+        private_cash = circuit._account('cash_ars')
+        self.assertNotEqual(private_cash, fiscal_cash)
+        self.assertEqual(private_cash.code, '1.1.1.01.901.NI1')
+        self.assertFalse(fiscal_cash.ni_circuit_id)
+        self.assertEqual(fiscal_cash.code, '1.1.1.01.901')
+        self.assertEqual(move.line_ids.filtered(lambda line: line.account_id == fiscal_cash).debit, 100)
+
     def test_reports_exclude_private_for_other_user(self):
         circuit = self.circuits[0]
         report = self.env.ref('account_reports.general_ledger_report').with_user(self.other).with_context(

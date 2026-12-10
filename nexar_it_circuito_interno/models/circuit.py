@@ -169,24 +169,39 @@ class Circuit(models.Model):
         if company.currency_id.name != 'ARS':
             raise ValidationError(_('Esta configuraci\u00f3n est\u00e1 preparada para compa\u00f1\u00edas en ARS.'))
         for role, code, name, kind, currency, reconcile in ACCOUNT_SPECS:
+            # Never claim an existing chart account for the private circuit. A shared
+            # fiscal account may already contain posted entries and must remain
+            # visible to ordinary accounting users. Reuse only this circuit's role;
+            # otherwise create a private placeholder at a collision-free code.
             account = accounts.with_context(active_test=False).search([
-                ('company_ids', 'in', company.ids), ('code', '=', code),
+                ('company_ids', 'in', company.ids), ('ni_circuit_id', '=', self.id),
+                ('ni_role', '=', role),
             ])
             if len(account) > 1:
-                raise ValidationError(_('C\u00f3digo duplicado %s.', code))
-            values = dict(name=name, code=code, account_type=kind,
+                raise ValidationError(_('La funci\u00f3n %s tiene varias cuentas del circuito.', role))
+            account_code = account.code if account else code
+            if not account:
+                existing = accounts.with_context(active_test=False).search([
+                    ('company_ids', 'in', company.ids), ('code', '=', code),
+                ], limit=2)
+                if len(existing) > 1:
+                    raise ValidationError(_('C\u00f3digo duplicado %s.', code))
+                if existing:
+                    suffix = 1
+                    while accounts.with_context(active_test=False).search_count([
+                            ('company_ids', 'in', company.ids),
+                            ('code', '=', f'{code}.NI{suffix}'),
+                    ]):
+                        suffix += 1
+                    account_code = f'{code}.NI{suffix}'
+            values = dict(name=name, code=account_code, account_type=kind,
                           company_ids=[Command.set(company.ids)],
                           ni_circuit_id=self.id, ni_role=role,
                           currency_id=currency_map.get(currency, False), reconcile=reconcile)
             if account:
-                if (account.company_ids != company or (account.ni_circuit_id != self and account.name != name)
-                        or account.account_type != kind or not account.active
-                        or (account.ni_circuit_id and account.ni_circuit_id != self)
+                if (account.company_ids != company or account.account_type != kind or not account.active
                         or ('cdp_circuit_id' in account._fields and account.cdp_circuit_id)):
                     raise ValidationError(_('La cuenta %s requiere revisi\u00f3n antes de adoptarla.', code))
-                if not account.ni_circuit_id and self.env['account.move.line'].search_count(
-                        [('account_id', '=', account.id)], limit=1):
-                    raise ValidationError(_('La cuenta %s ya tiene apuntes. Se requiere migraci\u00f3n revisada.', code))
                 account.write(values)
             else:
                 accounts.create(values)
