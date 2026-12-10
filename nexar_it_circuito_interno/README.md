@@ -1,10 +1,12 @@
 # Nexar Circuito Interno para Odoo 19
 
-Versión 19.0.2.0.0 · Nexar IT · LGPL-3
+Versión 19.0.2.0.3 · Nexar IT · LGPL-3
 
 ## Estado de entrega
 
-La versión 19.0.2.0.0 incorpora consulta gerencial de ambos circuitos con protección de solo lectura, informe de saldos y exportación CSV. Esta ampliación está preparada para desplegarse; sus pruebas de integración todavía deben ejecutarse en Odoo 19 Enterprise.
+La revisión 19.0.2.0.3 permite adoptar, con confirmación expresa, el historial de diarios internos ya existentes únicamente cuando el diario está configurado sin documentos ni punto de venta ARCA. Rechaza movimientos con metadatos fiscales, asigna el historial al titular y revoca enlaces públicos de sus adjuntos. Esta corrección está preparada en el addon local y requiere publicarse y validarse en Odoo.sh antes de usar el asistente.
+
+La versión 19.0.2.0.0 incorpora consulta gerencial de ambos circuitos con protección de solo lectura, informe de saldos y exportación CSV. Su integración y aceptación deben confirmarse en Odoo 19 Enterprise.
 
 La versión 19.0.1.0.4 se comprobó en el entorno de pruebas con 16 ventas y compras en ARS y USD confirmadas y pagadas en las cuatro empresas. Se repitieron las 16 operaciones y los controles de privacidad el 17/11/2026. En la revisión visual se creó y cobró una venta por ARS 100. También se detectó que el listado de compras fallaba al calcular referencias duplicadas: la consulta nativa encontraba registros fuera del alcance del titular. Esta ampliación reemplaza esa búsqueda por una búsqueda ORM respetando el acceso antes de leer candidatos. Es necesario comprobar nuevamente el listado tras el despliegue.
 
@@ -29,7 +31,7 @@ El alcance se centra en documentos contables y pagos manuales. Inventario, valor
 | INTAJ | Interno Ajustes | General |
 | INTFX | Interno Diferencias de cambio | General |
 
-Se conservan las nueve cuentas internas ya creadas y se agregan dos cuentas de diferencia de cambio. El resultado previsto para las cuatro empresas es 24 diarios y 44 cuentas internas. La configuración vincula los registros existentes que coinciden exactamente en código, nombre, compañía y tipo. Rechaza coincidencias ambiguas o registros con apuntes previos que aún no estén clasificados.
+Se conservan las nueve cuentas internas ya creadas y se agregan dos cuentas de diferencia de cambio. El resultado previsto para las cuatro empresas es 24 diarios y 44 cuentas internas. La configuración vincula los registros existentes que coinciden exactamente en código, nombre, compañía y tipo. Si un diario coincide pero ya tiene asientos, el asistente exige marcar **Confirmo adoptar el historial no fiscal de los diarios internos existentes en staging**. La migración se cancela si el diario tiene configuración fiscal o los asientos contienen datos fiscales.
 
 ## Dependencias y ubicación
 
@@ -50,7 +52,7 @@ Si public_custom_odoo sigue siendo el repositorio custom de parlan3, colocar all
 6. En Ajustes > Usuarios y compañías > Usuarios, abrir el administrador que realizará la configuración. En Derechos de acceso, marcar Mostrar Circuito interno y guardar. Habilitar también la casilla para el titular que operará el circuito. Luego abrir Circuito interno > Configurar circuito.
 7. Seleccionar las cuatro compañías U J S.A., Universo Producciones S.A., Entre Actos Gourmet S.A. y Elysium Arena S.A.
 8. Seleccionar el usuario ya creado usuario-contabilidad-prueba. El paquete no incluye contraseñas ni modifica la contraseña existente.
-9. Marcar la confirmación de asignación exclusiva y dejar activado Reemplazar las reglas manuales de esta implementación.
+9. Marcar la confirmación de asignación exclusiva y dejar activado Reemplazar las reglas manuales de esta implementación. Marcar **Confirmo adoptar el historial no fiscal** solo en staging y después de verificar que el diario y sus movimientos pertenecen al circuito interno.
 10. Pulsar Configurar circuito. El asistente configura todo en una transacción. Ante un error, corregir su causa antes de repetir.
 11. Cerrar la sesión del titular e ingresar nuevamente. Abrir Contabilidad, seleccionar la compañía y comprobar los diarios internos.
 12. Ejecutar las pruebas indicadas antes de habilitar al cliente.

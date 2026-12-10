@@ -1,12 +1,13 @@
 {
-  "version": "19.0.2.0.2",
+  "version": "19.0.2.0.3",
   "estado": "corrección local preparada; despliegue y pruebas en staging pendientes",
   "cambios": [
     "consulta gerencial de solo lectura de ambos circuitos",
     "balance de comprobación con CSV",
     "búsqueda de duplicados respetando permisos",
     "actualización de nombres propios al reconfigurar cuentas ya vinculadas",
-    "no adopta cuentas fiscales existentes como cuentas privadas; crea códigos privados con sufijo y agrega una prueba de regresión"
+    "no adopta cuentas fiscales existentes como cuentas privadas; crea códigos privados con sufijo y agrega una prueba de regresión",
+    "adopción confirmada del historial no fiscal en diarios internos existentes; bloquea comprobantes con metadatos fiscales y revoca tokens públicos de adjuntos"
   ],
   "base_comprobada": "19.0.1.0.4: dos rondas de 16 operaciones, controles de privacidad y venta con cobro desde la interfaz; listado de compras con bloqueo detectado",
   "pruebas_incluidas": "consolidación y separación, prohibición de cambios, empresas autorizadas, duplicados fuera de alcance; pendientes de ejecución en servidor"

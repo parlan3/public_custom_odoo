@@ -228,9 +228,21 @@ class Circuit(models.Model):
                         or (journal.ni_circuit_id and journal.ni_circuit_id != self)
                         or ('cdp_circuit_id' in journal._fields and journal.cdp_circuit_id)):
                     raise ValidationError(_('El diario %s requiere revisi\u00f3n antes de adoptarlo.', code))
-                if not journal.ni_circuit_id and self.env['account.move'].search_count(
-                        [('journal_id', '=', journal.id)], limit=1):
-                    raise ValidationError(_('El diario %s ya tiene movimientos. Requiere migraci\u00f3n revisada.', code))
+                legacy_moves = self.env['account.move'].sudo().search([('journal_id', '=', journal.id)])
+                if not journal.ni_circuit_id and legacy_moves:
+                    if not self.env.context.get('ni_confirm_adopt_legacy_journals'):
+                        raise ValidationError(_('El diario %s ya tiene movimientos. Confirm\u00e1 la migraci\u00f3n de historial interno.', code))
+                    # Only adopt a journal explicitly reserved for this non-fiscal
+                    # circuit. Never reclassify documents carrying Argentine fiscal
+                    # metadata into a private journal.
+                    if journal.l10n_latam_use_documents or journal.l10n_ar_afip_pos_number:
+                        raise ValidationError(_('El diario %s tiene configuraci\u00f3n fiscal y no se puede adoptar.', code))
+                    fiscal_fields = [field for field in (
+                        'l10n_latam_document_type_id', 'l10n_ar_afip_auth_code',
+                    ) if field in legacy_moves._fields]
+                    for field in fiscal_fields:
+                        if legacy_moves.filtered(field):
+                            raise ValidationError(_('El diario %s contiene comprobantes con datos fiscales; no se migr\u00f3.', code))
                 journal.write(values)
             else:
                 journal = journals.create(values)
@@ -250,6 +262,8 @@ class Setup(models.TransientModel):
                              domain=[('share', '=', False), ('active', '=', True)])
     acknowledge = fields.Boolean(string='Confirmo asignar el usuario exclusivamente al circuito interno')
     migrate_legacy = fields.Boolean(string='Reemplazar las reglas manuales de esta implementaci\u00f3n', default=True)
+    confirm_adopt_legacy_journals = fields.Boolean(
+        string='Confirmo adoptar el historial no fiscal de los diarios internos existentes en staging')
 
     def action_configure(self):
         self.ensure_one()
@@ -280,16 +294,36 @@ class Setup(models.TransientModel):
             if not circuit:
                 circuit = admin.create(dict(name='Interno - ' + company.name,
                                             company_id=company.id, user_id=owner.id))
-            circuit._initialize()
+            circuit.with_context(
+                ni_confirm_adopt_legacy_journals=self.confirm_adopt_legacy_journals,
+            )._initialize()
         circuits = admin.search([('company_id', 'in', self.company_ids.ids)])
         # Backfill existing chatter on adopted accounts/journals before enabling operation.
+        move_model = self.env['account.move'].with_user(SUPERUSER_ID)
+        payment_model = self.env['account.payment'].with_user(SUPERUSER_ID)
+        legacy_moves = move_model.search([('journal_id', 'in', circuits.journal_ids.ids)])
+        legacy_payments = payment_model.search([('journal_id', 'in', circuits.journal_ids.ids)])
+        legacy_messages = self.env['mail.message'].with_user(SUPERUSER_ID).search([
+            ('model', '=', 'account.move'), ('res_id', 'in', legacy_moves.ids),
+        ])
         for model, records in [('account.account', circuits.account_ids),
-                               ('account.journal', circuits.journal_ids)]:
+                               ('account.journal', circuits.journal_ids),
+                               ('account.move', legacy_moves),
+                               ('account.payment', legacy_payments),
+                               ('mail.message', legacy_messages)]:
             for link_model in ('ir.attachment', 'mail.message', 'mail.activity', 'mail.followers'):
                 field = 'model' if link_model == 'mail.message' else 'res_model'
                 links = self.env[link_model].with_user(SUPERUSER_ID).search([
                     (field, '=', model), ('res_id', 'in', records.ids)])
                 links.write({'ni_user_id': owner.id})
+        if legacy_moves:
+            move_attachments = self.env['ir.attachment'].with_user(SUPERUSER_ID).search([
+                '|',
+                '&', ('res_model', '=', 'account.move'), ('res_id', 'in', legacy_moves.ids),
+                '&', ('res_model', '=', 'mail.message'), ('res_id', 'in', legacy_messages.ids),
+            ])
+            if move_attachments:
+                move_attachments.write({'public': False, 'access_token': False})
         if self.migrate_legacy:
             self._retire_legacy(circuits)
         owner_groups = [

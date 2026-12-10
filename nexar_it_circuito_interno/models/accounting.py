@@ -302,9 +302,11 @@ class Attachment(models.Model):
 
     def _ni_check_private_attachment(self):
         for attachment in self:
-            if attachment.res_model in ('account.move', 'account.payment', 'account.journal', 'account.account') and attachment.res_id:
+            if attachment.res_model in ('account.move', 'account.payment', 'account.journal', 'account.account', 'mail.message') and attachment.res_id:
                 record = self.env[attachment.res_model].sudo().browse(attachment.res_id).exists()
-                if record.ni_circuit_id and (attachment.public or attachment.access_token):
+                owner = record.ni_user_id if 'ni_user_id' in record._fields else False
+                if ((record.ni_circuit_id if 'ni_circuit_id' in record._fields else owner)
+                        and (attachment.public or attachment.access_token)):
                     raise AccessError(_('Los adjuntos internos no pueden tener acceso p\u00fablico ni token.'))
 
     @api.model_create_multi

@@ -179,6 +179,53 @@ class TestInternalCircuit(TransactionCase):
         self.assertEqual(fiscal_cash.code, '1.1.1.01.901')
         self.assertEqual(move.line_ids.filtered(lambda line: line.account_id == fiscal_cash).debit, 100)
 
+    def test_initialize_adopts_legacy_internal_journal_only_after_confirmation(self):
+        company = self.env['res.company'].with_user(SUPERUSER_ID).create({
+            'name': 'NI QA diario interno previo',
+            'currency_id': self.ars.id,
+            'country_id': self.env.ref('base.ar').id,
+        })
+        self.other.with_user(SUPERUSER_ID).write({'company_ids': [Command.link(company.id)]})
+        accounts = self.env['account.account'].with_user(SUPERUSER_ID).with_company(company)
+        receivable = accounts.create({
+            'name': 'NI QA clientes previos', 'code': 'NIQAREC001',
+            'account_type': 'asset_receivable', 'company_ids': [Command.set(company.ids)],
+            'reconcile': True,
+        })
+        income = accounts.create({
+            'name': 'NI QA ingresos previos', 'code': 'NIQAINC001',
+            'account_type': 'income', 'company_ids': [Command.set(company.ids)],
+        })
+        partner = self.env['res.partner'].with_user(SUPERUSER_ID).create({'name': 'NI QA cliente previo'})
+        partner.with_company(company).property_account_receivable_id = receivable
+        journal = self.env['account.journal'].with_user(SUPERUSER_ID).create({
+            'name': 'Interno Ventas', 'code': 'INTV', 'type': 'sale', 'company_id': company.id,
+            'l10n_latam_use_documents': False, 'l10n_ar_afip_pos_number': 0,
+        })
+        move = self.env['account.move'].with_user(SUPERUSER_ID).with_company(company).create({
+            'move_type': 'out_invoice', 'journal_id': journal.id, 'partner_id': partner.id,
+            'invoice_date': '2026-11-01', 'date': '2026-11-01',
+            'invoice_line_ids': [Command.create({
+                'name': 'QA venta interna previa', 'quantity': 1, 'price_unit': 10,
+                'account_id': income.id,
+            })],
+        })
+        circuit = self.circuits.create({
+            'name': company.name, 'company_id': company.id, 'user_id': self.owner.id,
+        })
+
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            circuit._initialize()
+
+        circuit.with_context(ni_confirm_adopt_legacy_journals=True)._initialize()
+
+        self.assertEqual(journal.ni_circuit_id, circuit)
+        move.invalidate_recordset(['ni_circuit_id'])
+        self.assertEqual(move.ni_circuit_id, circuit)
+        other_moves = self.env['account.move'].with_user(self.other).with_context(
+            allowed_company_ids=company.ids)
+        self.assertFalse(other_moves.search([('id', '=', move.id)]))
+
     def test_reports_exclude_private_for_other_user(self):
         circuit = self.circuits[0]
         report = self.env.ref('account_reports.general_ledger_report').with_user(self.other).with_context(

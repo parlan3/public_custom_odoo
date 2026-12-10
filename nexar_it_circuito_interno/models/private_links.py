@@ -11,6 +11,9 @@ class PrivateLink(models.AbstractModel):
     ni_user_id = fields.Many2one('res.users', string='Usuario titular', readonly=True, copy=False, index=True)
 
     def _ni_link_owner(self, model, res_id):
+        if model == 'mail.message' and res_id:
+            message = self.env['mail.message'].sudo().browse(res_id).exists()
+            return message.ni_user_id.id if message else False
         if model not in PROTECTED_MODELS or not res_id:
             return False
         record = self.env[model].sudo().browse(res_id).exists()

@@ -47,12 +47,13 @@
     <field name="model">nexar.internal.setup</field>
     <field name="arch" type="xml">
       <form string="Configurar circuito interno">
-        <div class="alert alert-warning" role="alert">El titular tendrá acceso contable exclusivamente a este circuito. Se reemplazarán sus grupos y compañías. Ejecutar primero en el entorno de pruebas con una copia de respaldo.</div>
+        <div class="alert alert-warning" role="alert">El titular tendrá acceso contable exclusivamente a este circuito. Se reemplazarán sus grupos y compañías. Si ya hay asientos en los diarios internos, confirmá que son movimientos de prueba no fiscales: pasarán a ser privados del titular.</div>
         <group>
           <field name="company_ids" widget="many2many_tags" options="{'no_create': True}" />
           <field name="user_id" options="{'no_create': True}" />
           <field name="acknowledge" />
           <field name="migrate_legacy" />
+          <field name="confirm_adopt_legacy_journals" />
         </group>
         <footer>
           <button name="action_configure" type="object" string="Configurar circuito" class="btn-primary" />
