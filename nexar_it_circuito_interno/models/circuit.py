@@ -243,6 +243,20 @@ class Circuit(models.Model):
                     for field in fiscal_fields:
                         if legacy_moves.filtered(field):
                             raise ValidationError(_('El diario %s contiene comprobantes con datos fiscales; no se migr\u00f3.', code))
+                # Odoo rejects even unchanged localization fields on posted journals.
+                # Preserve the validated fiscal settings and existing shared defaults.
+                for key in ('l10n_latam_use_documents', 'l10n_ar_afip_pos_number',
+                            'type', 'company_id', 'currency_id', 'code', 'name'):
+                    current = journal[key]
+                    if key in ('company_id', 'currency_id'):
+                        current = current.id
+                    if current == values[key]:
+                        values.pop(key)
+                if legacy_moves:
+                    if 'l10n_latam_use_documents' in values or 'l10n_ar_afip_pos_number' in values:
+                        raise ValidationError(_('No se puede cambiar la configuración fiscal de %s.', code))
+                    if journal.default_account_id:
+                        values.pop('default_account_id', None)
                 journal.write(values)
             else:
                 journal = journals.create(values)
