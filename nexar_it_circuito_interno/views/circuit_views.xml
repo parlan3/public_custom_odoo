@@ -52,8 +52,9 @@
           <field name="company_ids" widget="many2many_tags" options="{'no_create': True}" />
           <field name="user_id" options="{'no_create': True}" />
           <field name="acknowledge" />
-          <field name="migrate_legacy" />
-          <field name="confirm_adopt_legacy_journals" />
+          <field name="fresh_only" />
+          <field name="migrate_legacy" readonly="fresh_only" />
+          <field name="confirm_adopt_legacy_journals" readonly="fresh_only" />
         </group>
         <footer>
           <button name="action_configure" type="object" string="Configurar circuito" class="btn-primary" />

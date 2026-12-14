@@ -249,7 +249,7 @@ class Line(models.Model):
     def _get_exchange_journal(self, company):
         circuit = check_same_circuit(self)
         if circuit:
-            return circuit._journal('INTFX')
+            return circuit._journal('QAFX') or circuit._journal('INTFX')
         return super()._get_exchange_journal(company)
 
     def _get_exchange_account(self, company, amount):

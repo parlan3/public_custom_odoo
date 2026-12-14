@@ -150,6 +150,58 @@ class Circuit(models.Model):
             'type': 'success', 'sticky': True,
         }}
 
+    def _initialize_fresh(self):
+        self.ensure_one()
+        if self.env.uid != SUPERUSER_ID or self.journal_ids or self.account_ids:
+            raise AccessError(_('Se requiere un circuito nuevo.'))
+        company = self.company_id
+        journals = self.env['account.journal'].with_company(company)
+        specs = [('QAV', 'Ventas', 'sale', '0001'), ('QAC', 'Compras', 'purchase', 'BILL'),
+                 ('QAARS', 'Caja ARS', 'cash', 'CAJA'), ('QAUSD', 'Caja USD', 'cash', 'CAJU'),
+                 ('QAAJ', 'Ajustes', 'general', None), ('QAFX', 'Cambio', 'general', None)]
+        if journals.with_context(active_test=False).search_count([
+                ('company_id', '=', company.id), ('code', 'in', [x[0] for x in specs])]):
+            raise ValidationError(_('Ya existe un diario QA en %s. No se adoptó ninguno.', company.name))
+        if company.currency_id.name != 'ARS':
+            raise ValidationError(_('Se requiere moneda base ARS.'))
+        mapping = dict(fx_gain_account_id=company.income_currency_exchange_account_id.id,
+                       fx_loss_account_id=company.expense_currency_exchange_account_id.id)
+        if not all(mapping.values()):
+            raise ValidationError(_('Faltan cuentas de cambio.'))
+        for code, label, kind, source in specs:
+            vals = dict(name='CDP QA ' + label, code=code, type=kind, company_id=company.id,
+                        ni_circuit_id=self.id, l10n_latam_use_documents=False,
+                        l10n_ar_afip_pos_number=0)
+            if 'restricted_accounting' in journals._fields:
+                vals['restricted_accounting'] = True
+            if source:
+                ref = journals.search([('company_id', '=', company.id), ('code', '=', source),
+                                       ('type', '=', kind), ('ni_circuit_id', '=', False)])
+                if len(ref) != 1 or not ref.default_account_id or ref.default_account_id.ni_circuit_id:
+                    raise ValidationError(_('Revisá el diario de origen %s.', source))
+                vals['default_account_id'] = ref.default_account_id.id
+                role = {'QAV': 'income', 'QAC': 'expense', 'QAARS': 'cash_ars', 'QAUSD': 'cash_usd'}[code]
+                mapping[role + '_account_id'] = ref.default_account_id.id
+                if kind == 'cash':
+                    currency = ref.currency_id or company.currency_id
+                    if currency.name != code[2:]:
+                        raise ValidationError(_('Moneda incompatible en %s.', source))
+                    vals.update(currency_id=currency.id, suspense_account_id=ref.suspense_account_id.id,
+                                profit_account_id=ref.profit_account_id.id, loss_account_id=ref.loss_account_id.id)
+                    if code == 'QAARS':
+                        mapping.update(transfer_account_id=ref.suspense_account_id.id,
+                                       surplus_account_id=ref.profit_account_id.id,
+                                       shortage_account_id=ref.loss_account_id.id)
+            journal = journals.create(vals)
+            if source and journal.default_account_id != ref.default_account_id:
+                raise ValidationError(_('No se pudo compartir la cuenta de %s.', source))
+            if kind == 'cash':
+                for lines in (journal.inbound_payment_method_line_ids, journal.outbound_payment_method_line_ids):
+                    if not lines or any(line.code != 'manual' for line in lines):
+                        raise ValidationError(_('La caja QA requiere métodos manuales.'))
+                    lines.write({'payment_account_id': journal.default_account_id.id})
+        self.write(mapping)
+
     def _initialize(self):
         # Only invoked by the administrator wizard. No public sudo configuration method.
         self.ensure_one()
@@ -275,7 +327,8 @@ class Setup(models.TransientModel):
     user_id = fields.Many2one('res.users', required=True, string='Usuario titular',
                              domain=[('share', '=', False), ('active', '=', True)])
     acknowledge = fields.Boolean(string='Confirmo asignar el usuario exclusivamente al circuito interno')
-    migrate_legacy = fields.Boolean(string='Reemplazar las reglas manuales de esta implementaci\u00f3n', default=True)
+    fresh_only = fields.Boolean(string='Crear diarios QA nuevos sin migrar historial')
+    migrate_legacy = fields.Boolean(string='Reemplazar las reglas manuales de esta implementaci\u00f3n', default=False)
     confirm_adopt_legacy_journals = fields.Boolean(
         string='Confirmo adoptar el historial no fiscal de los diarios internos existentes en staging')
 
@@ -301,6 +354,10 @@ class Setup(models.TransientModel):
                             [tuple(self.company_ids.ids)])
         admin = self.env['nexar.internal.circuit'].with_user(SUPERUSER_ID)
         existing = admin.search([])
+        if self.fresh_only and (existing or self.migrate_legacy or self.confirm_adopt_legacy_journals):
+            raise ValidationError(_('La creación QA exige circuitos nuevos y migración desactivada.'))
+        if existing.filtered(lambda c: 'QAV' in c.journal_ids.mapped('code')):
+            raise ValidationError(_('El circuito QA ya fue creado.'))
         if existing and (existing.user_id != owner or set(existing.company_id.ids) != set(self.company_ids.ids)):
             raise ValidationError(_('Ya hay otra selecci\u00f3n de titular o compa\u00f1\u00edas. Revis\u00e1 la migraci\u00f3n.'))
         for company in self.company_ids:
@@ -308,6 +365,9 @@ class Setup(models.TransientModel):
             if not circuit:
                 circuit = admin.create(dict(name='Interno - ' + company.name,
                                             company_id=company.id, user_id=owner.id))
+            if self.fresh_only:
+                circuit._initialize_fresh()
+                continue
             circuit.with_context(
                 ni_confirm_adopt_legacy_journals=self.confirm_adopt_legacy_journals,
             )._initialize()
@@ -348,7 +408,7 @@ class Setup(models.TransientModel):
             'nexar_it_visibilidad_contable.group_operator', raise_if_not_found=False)
         if restricted_operator:
             owner_groups.append(restricted_operator.id)
-        if owner.has_group('nexar_it_circuito_interno.group_menu'):
+        if self.fresh_only or owner.has_group('nexar_it_circuito_interno.group_menu'):
             owner_groups.append(self.env.ref('nexar_it_circuito_interno.group_menu').id)
         owner.sudo().write({
             'company_ids': [Command.set(self.company_ids.ids)],
