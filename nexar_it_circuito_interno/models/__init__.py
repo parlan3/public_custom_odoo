@@ -7,3 +7,4 @@ from . import users
 from . import duplicate_reference
 from . import management
 from . import management_readonly
+from . import qa_approval
