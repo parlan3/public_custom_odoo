@@ -141,6 +141,24 @@ class Register(models.TransientModel):
         circuit = check_same_circuit(self.line_ids)
         if self.journal_id.ni_circuit_id != circuit:
             raise ValidationError(_('Eleg\u00ed una caja del mismo circuito.'))
+        # The generic wizard can inherit the last counterparty's move prefix.
+        # Open the same local receipt/order form used by the invoice Pay button.
+        if circuit and self.journal_id.use_receiptbook:
+            bills = self.line_ids.move_id
+            if len(bills) != 1 or bills.move_type not in ('out_invoice', 'in_invoice'):
+                raise ValidationError(_('Registrá el cobro o pago desde una factura CDP por vez.'))
+            action = bills.action_register_payment()
+            if not isinstance(action, dict) or action.get('res_model') != 'account.payment':
+                raise ValidationError(_('Falta el formulario de cobros y pagos con talonario.'))
+            defaults = dict(action.get('context') or {})
+            defaults.update(default_journal_id=self.journal_id.id,
+                            default_payment_method_line_id=self.payment_method_line_id.id,
+                            default_currency_id=self.currency_id.id,
+                            default_date=self.payment_date,
+                            default_amount=self.amount)
+            if self.communication:
+                defaults['default_memo'] = self.communication
+            return dict(action, context=defaults)
         return super().action_create_payments()
 
 
