@@ -1,6 +1,23 @@
 """Approval policy for simulated supplier payments in neutralized QA databases."""
+from contextvars import ContextVar
+
 from odoo import fields, models, _
 from odoo.exceptions import ValidationError
+
+
+_qa_bills = ContextVar('cdp_qa_bills', default=None)
+
+
+class BillQA(models.Model):
+    _inherit = 'account.move'
+
+    def _ea_raise_unreviewed(self, *args, **kwargs):
+        scope = _qa_bills.get()
+        if not scope or scope[0] is not self.env.cr:
+            return super()._ea_raise_unreviewed(*args, **kwargs)
+        regular = self.filtered(lambda bill: bill.id not in scope[1])
+        if regular:
+            return super(BillQA, regular)._ea_raise_unreviewed(*args, **kwargs)
 
 
 class PaymentQA(models.Model):
@@ -54,4 +71,13 @@ class PaymentQA(models.Model):
                 if payment.payment_type == 'outbound' and payment.partner_type == 'supplier':
                     if not payment._ni_qa_supplier_payment() or payment.ea_approval_required:
                         raise ValidationError(_('Verificá la factura QA y el requisito de aprobación.'))
+        # Only an all-QA batch from the assigned operator can use this scope.
+        if self and all(p._ni_qa_supplier_payment() and p.ni_user_id == self.env.user
+                        and p.state == 'draft' for p in self):
+            bills = self.to_pay_move_line_ids.move_id
+            token = _qa_bills.set((self.env.cr, frozenset(bills.ids)))
+            try:
+                return super().action_post()
+            finally:
+                _qa_bills.reset(token)
         return super().action_post()
