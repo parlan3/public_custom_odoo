@@ -48,6 +48,24 @@ class TestInternalCircuit(TransactionCase):
         cls.partner = cls.env['res.partner'].create({'name': 'NI QA cliente proveedor'})
         cls.ars, cls.usd = ars, usd
 
+    def test_dashboard_filters_operator_only(self):
+        company = self.companies[0]
+        journals = self.env['account.journal'].with_company(company)
+        cash = journals.create({'name': 'Ordinary cash', 'type': 'cash',
+                                'code': 'REG01', 'company_id': company.id})
+        mine = self.circuits.filtered(lambda c: c.company_id == company)._journal('INARS')
+        domain = [('id', 'in', (cash | mine).ids)]
+        def visible(user, dashboard):
+            spec = {'code': {}}
+            if dashboard:
+                spec['kanban_dashboard'] = {}
+            rows = journals.with_user(user).with_context(
+                allowed_company_ids=company.ids).web_search_read(domain, spec)
+            return {row['id'] for row in rows['records']}
+        self.assertEqual(visible(self.owner, True), {mine.id})
+        self.assertIn(cash.id, visible(self.owner, False))
+        self.assertEqual(visible(self.other, True), {cash.id})
+
     def invoice(self, circuit, kind='out_invoice', currency=None):
         owner_env = self.env['account.move'].with_user(self.owner).with_context(
             allowed_company_ids=circuit.company_id.ids)

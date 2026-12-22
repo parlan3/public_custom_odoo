@@ -1,6 +1,6 @@
 {
     'name': 'Nexar Circuito Interno',
-    'version': '19.0.2.0.8',
+    'version': '19.0.2.0.9',
     'summary': 'Circuito contable privado con cajas ARS y USD',
     'author': 'Nexar IT',
     'license': 'LGPL-3',

@@ -52,6 +52,21 @@ class AccountVisibility(models.Model):
 class JournalVisibility(models.Model):
     _inherit = 'account.journal'
 
+    @api.model
+    @api.readonly
+    def web_search_read(self, domain, specification, offset=0, limit=None,
+                        order=None, count_limit=None):
+        # Do not prefetch last_statement_id on accounts outside the operator's
+        # circuit. Keep the report selector and all underlying record rules intact.
+        if (('kanban_dashboard' in specification or 'kanban_dashboard_graph' in specification)
+                and self.env.user.has_group(GROUP)):
+            domain = list(Domain(domain) & (
+                Domain('type', 'not in', ['bank', 'cash', 'credit'])
+                | Domain('ni_circuit_id.user_id', '=', self.env.uid)))
+        return super().web_search_read(
+            domain, specification, offset=offset, limit=limit, order=order,
+            count_limit=count_limit)
+
     def _search(self, domain, *args, **kwargs):
         return super()._search(Domain(domain) & scope(self.env, 'ni_circuit_id'), *args, **kwargs)
 
